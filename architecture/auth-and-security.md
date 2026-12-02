@@ -34,7 +34,7 @@ A refresh token is a 64-character random hex string prefixed with `rt_`. It is n
 
 **Reuse detection:** if a refresh token that was rotated more than 30 s ago (`JWT_REFRESH_REUSE_GRACE`) is replayed, chatty-core treats it as a theft signal and deletes _all_ refresh tokens of that user. Every device is logged out. Within the 30 s it is a retry after a lost answer: the token is rotated again and gets one more new pair. Only rotation sets `revoked_at`, so a rotated token stays in the table until it expires as the proof of a later reuse.
 
-**Logout** (`POST /api/core/v1/auth/logout`) deletes the single refresh token supplied in the request body. The token must belong to the authenticated user; supplying another user's token returns 403.
+**Logout** (`POST /api/core/v1/auth/logout`) deletes the single refresh token supplied in the request body. The token must belong to the authenticated user; supplying another user's token returns 403. An unknown or already rotated token is a no-op (`204`).
 
 **Change password** (`POST /api/core/v1/auth/password`) deletes all _other_ refresh tokens of the user, keeping the current device's token alive. All other devices are logged out.
 
@@ -57,7 +57,9 @@ Both services count requests in Redis, in fixed windows that start with the firs
 seconds. If Redis is down, both fail open: the limit is skipped, an error is logged, and the request goes
 on.
 
-**chatty-core**, keyed by the client's real IP behind Nginx (D-09) where there is no user yet:
+**chatty-core**, keyed by the client's IP where there is no user yet (D-09). With `BEHIND_PROXY=True` (the
+default when `DEBUG` is off) it trusts the `X-Real-IP` header, which chatty-web's Nginx sets to the address
+that connected to it (`shared/http.py`); otherwise it uses the connection's own address:
 
 | Endpoint | Limit | Window | Key |
 |---|---|---|---|
@@ -85,8 +87,10 @@ one count:
 | `POST /channels/{id}/read` | 120 | `rate:read:{user_id}` |
 | `GET /channels/{id}/messages` | 120 | `rate:history:{user_id}` |
 | `GET /channels/{id}/events` | 120 | `rate:events:{user_id}` |
+| `GET /channels/{id}/reads` | 120 | `rate:reads:{user_id}` |
 | `POST /sync` | 20 | `rate:sync:{user_id}` |
 | `GET /search` | 30 | `rate:search:{user_id}` |
+| `GET /search/attachments` | 30 | `rate:search_attachments:{user_id}` |
 | `POST` and `DELETE /push/subscriptions` | 10 | `rate:push:{user_id}` |
 
 - The check is a route dependency (`app/api/rate_limits.py`, `RateLimiter` in
@@ -115,7 +119,7 @@ chatty-core/keys/
   jwt_public.pem    → mounted at /app/keys/ in core, and at /keys/ (read-only) in chat
 ```
 
-**Other secrets** (`CORE_SECRET_KEY`, `CORE_SERVICE_TOKEN`, database passwords) are generated once by `setup.bat` and stored in `.env` files. They are never committed. `.env.example` lists every variable with a placeholder value.
+**Other secrets** (`CORE_SECRET_KEY`, `CORE_SERVICE_TOKEN`, each service's MinIO secret and the VAPID key pair) are generated once by `setup.bat` and stored in `.env` files; a value already set is never replaced. The database and MinIO root passwords keep the example values from `.env.example` unless you change them. `.env` files are never committed, and `.env.example` lists every variable with a placeholder value.
 
 ## ⚠️ Known gaps
 
