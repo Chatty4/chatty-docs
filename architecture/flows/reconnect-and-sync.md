@@ -86,6 +86,8 @@ sequenceDiagram
    `seq`. A channel with `gap_too_large` is reloaded from history; one with an error is dropped.
 6. It also calls `GET /unread?team_id=…` for the team on screen. `unread` messages are live only, so
    the ones sent while the socket was closed are lost, and the sidebar badges would stay stale (D-12).
+   For the same reason it loads `GET /channels/{id}/reads` again for the private channels and DMs it shows
+   read receipts in (D-19), reloads the sidebar, and sends `watch` again for a public channel it only views.
 
 ## If a step fails
 
