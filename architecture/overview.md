@@ -44,7 +44,7 @@ reads from MinIO, with the same read-only key: it downloads attachments to make 
 | From → to | How | What for | Status |
 |---|---|---|---|
 | web → core | HTTPS JSON, `/api/core/v1` | Accounts, teams, channels, starting and confirming uploads | works |
-| web → chat | HTTPS JSON and a WebSocket, `/api/chat/v1` | Messages, history, sync, search, push subscriptions, live events | works |
+| web → chat | HTTPS JSON and a WebSocket, `/api/chat/v1` | Messages, history, sync, read state and read receipts, message and file search, push subscriptions, live events | works |
 | web → MinIO | Presigned `PUT` and `GET` URLs (D-15, D-16) | Uploads, avatars, team icons, attachment downloads | works ([upload a file](flows/upload-a-file.md)) |
 | web → GIPHY | HTTPS, `api.giphy.com` and its media hosts | The GIF picker's search, and showing GIFs | works; the key is in the browser ([chatty-web](../services/web/index.md)) |
 | chat → core | HTTP, `/internal`, `X-Service-Token` | Who is in which channel (D-07), file attach and detach (D-03), copying a forwarded message's files (D-20) | works |
