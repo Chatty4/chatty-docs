@@ -2,7 +2,8 @@
 
 > **In one minute:** The web app opens one WebSocket per tab with the access token in the URL. chatty-chat
 > accepts it, checks the token and the user, and subscribes the socket to every channel the user is in.
-> The socket then only receives: events, `channel.updated`, errors. The web app sends a heartbeat every
+> The socket then mostly receives: channel events, `channel.updated`, `presence`, `typing`, `unread`,
+> `read` and errors. The web app sends a heartbeat every
 > 20 s and may watch one public channel. The socket is closed with a code that tells the web app what to
 > do next: refresh the token, log out, or just reconnect and sync.
 
@@ -69,9 +70,11 @@ sequenceDiagram
    [live events](../realtime.md#someone-is-typing).
 7. **Anything else** (invalid JSON, unknown types, binary frames) is ignored. A message over 4 KB closes the
    socket with `1009`.
-8. **Close and reconnect.** The web app refreshes the token about a minute before `exp` and reconnects
-   early. After any close but `4003` it reconnects with backoff and calls `POST /sync`
-   ([reconnect and sync](reconnect-and-sync.md)).
+8. **Close and reconnect.** About a minute before the token's `exp` the web app refreshes it and opens a
+   second socket with the new token; the old one is closed only once the new one is open, so the user
+   never has no socket and others don't see them go offline and online. If the new one fails, the old one
+   carries on until the server closes it with `4001`. After any close but `4003` it reconnects with backoff
+   and calls `POST /sync` ([reconnect and sync](reconnect-and-sync.md)).
 
 ## If a step fails
 
