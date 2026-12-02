@@ -10,6 +10,11 @@ What is not right yet, grouped by theme.
 - **Tokens are not bound to IP or device.** A stolen access token can be replayed from any IP until it expires.
 - **Rate limits are off while Redis is down.** Both services fail open (CHAT-254, CHAT-286): login, register, password change, invite lookup and join, sending, reactions, search and the rest keep working, but nothing limits password guesses or floods until Redis is back. Each wrong login still costs ~1.2 s of hashing, and `/health` reports Redis as down.
 - **One admin level.** Every staff user is a full admin in Django admin; there are no limited staff roles.
+- **A deactivation that fails half-way loses its events.** The admin action marks the users inactive first,
+  then revokes their tokens, hands off their teams and revokes their invites, and only then publishes
+  `user.deactivated`. If a step in between fails, no event goes out, and running the action again doesn't
+  send it either: it only publishes for users that were still active. Their open WebSockets then stay open
+  until their access token expires (up to 15 minutes). Code: `chatty-core/users/services.py`, `deactivate`.
 
 ## Teams and channels
 
@@ -22,6 +27,9 @@ What is not right yet, grouped by theme.
 - **One `/sync` can still cause 500 chatty-core calls.** Each unknown channel ID in a request is one chatty-core lookup (404s aren't cached). They run in parallel ([CHAT-268](https://assist-team-m66z4ph1.atlassian.net/browse/CHAT-268)), at most 20 at once ([CHAT-270](https://assist-team-m66z4ph1.atlassian.net/browse/CHAT-270)), and a user can send at most 20 syncs a minute ([CHAT-286](https://assist-team-m66z4ph1.atlassian.net/browse/CHAT-286)), but each one still does all the work.
 - **The rate limits are per user, in fixed windows.** A user can send up to twice a limit around the end of a window, and many accounts together aren't limited. Connecting to the WebSocket isn't limited, and only `watch` and `typing` are limited on it; `4008 too_many_messages` is in the contract but not sent.
 - **Only one user's reactions are capped.** A user can have 20 different emoji on a message, but a message has no overall limit.
+- **A retried send answers before the access check.** Sending a `client_msg_id` that was already saved
+  returns that message as it is now (reactions, pin, the current quote of the message it replies to), even
+  if the sender has since lost access to the channel.
 
 ## Messages and live events
 
@@ -37,7 +45,7 @@ What is not right yet, grouped by theme.
 - **A team admin can't delete messages in a private channel they aren't in.** They can't read the channel, so they get `404`, although D-05 lets team admins delete any message. To confirm with the PO.
 - **Deleting an edited message blocks writes in its channel for a moment.** Clearing its text from `message.edited` events scans later events under the channel lock ([CHAT-272](https://assist-team-m66z4ph1.atlassian.net/browse/CHAT-272)). An index is the fix if [CHAT-224](https://assist-team-m66z4ph1.atlassian.net/browse/CHAT-224) shows it's needed.
 - **A crash sends no `offline`.** If a process dies, its sockets never reach `disconnect`. The user's presence key expires after 60 s, so new tabs see them as offline, but open tabs keep showing them as online until the user's next change.
-- **A page refresh can flicker offline and online,** also on the early reconnect before a token expires. A wait of about 5 s before `offline` would fix it.
+- **A page refresh can flicker offline and online.** A wait of about 5 s before `offline` would fix it.
 - **A last close and a new connect at the same moment can end in the wrong order.** `offline` can land after `online`, and the user looks offline until they reconnect.
 - **Unread mentions are capped at 100, like unread messages.** The contract states the cap only for `unread`; capping both keeps `mentions` at most `unread` ([CHAT-208](https://assist-team-m66z4ph1.atlassian.net/browse/CHAT-208)).
 - **A detach that keeps failing leaves files attached to no message.** After a failed send it is tried once, after a delete three times, then logged; nothing retries it later.
@@ -46,12 +54,13 @@ What is not right yet, grouped by theme.
 
 - **Attachment search only knows a fixed list of objects.** The labeler names what an image shows from a list of 35 words in `app/labeling/clip.py`; anything else gets the closest word from the list (a giraffe may be labeled "dog"). Changing the list needs a deploy, and files labeled before keep their old words until they are labeled again.
 - **Attachment search misses some files.** Only images, PDF, DOCX, XLSX, PPTX and text files are read, and only their first 200,000 characters. Videos and archives match by file name only. A file that fails 3 times is never labeled.
+- **Files are labeled only while someone runs the labeler.** It isn't deployed on the server (it needs more memory than the server has); it runs on a laptop through an SSH tunnel (chatty-infra README, Deploy). Until it runs, new files match by name only.
+- **The labeler has no size limits of its own.** Images and Office files up to 25 MB are decoded with the libraries' default limits, and its container has no memory limit, so a file built to blow up when decoded can run it out of memory. Each crash counts one of the 3 attempts, so such a file is skipped after the third.
 
 ## Web
 
 - **Tokens are in `localStorage`.** The tabs need to share them, but any script running on the page can read them. The Docker image's Content Security Policy only allows the app's own scripts, which blocks injected ones, but the Vite dev server sets no policy.
 - **A typing letter right after a message can show up to about 3 s late.** The server's 3 s limit still counts from the last `typing`, so the web app waits for it.
-- **Each token renewal closes the socket before opening the next.** Together with the presence flicker above, a user with one tab can show as offline and online about every 14 minutes.
 - **The sidebar doesn't hear about new channels and DMs directly.** No event says I was added, so the sidebar reloads when a message arrives for a channel it doesn't list, after a reconnect, or when the team changes. A channel I'm added to stays hidden until one of these.
 - **Channels that aren't open only update their badge.** Their messages load from history when opened.
 - **The DM order costs one request per DM.** chatty-core's sidebar list has no message times, so the web app asks chatty-chat for each DM's newest message (`limit=1`) on every sidebar load. A batch endpoint in chatty-chat is the fix if teams get many DMs.
@@ -65,4 +74,6 @@ What is not right yet, grouped by theme.
 ## Infra
 
 - **No HTTPS in the dev stack.** All traffic between the browser, Nginx, and the service containers is plain HTTP. TLS termination is expected to happen outside this stack in any non-dev environment, but where is not decided yet. Until then chatty-core sends no HSTS header, sets no `SECURE_SSL_REDIRECT` / `SECURE_PROXY_SSL_HEADER`, and CI doesn't run `manage.py check --deploy`.
+- **The server's settings aren't in git.** `deploy.sh` runs `docker-compose.yml` together with the server's own `docker-compose.prod.yml` (the web app, Caddy and the production settings). `docker-compose.yml` alone is a development setup: `DEBUG` on, `--reload`, the code mounted, and placeholder secrets as fallbacks (`dev-only-not-secret`, `change-me`). Every one of those must be overridden there, and nothing checks that it is.
+- **Behind Caddy, the per-IP limits may see one IP.** chatty-web's Nginx sets `X-Real-IP` to the address that connects to it and has no `real_ip` settings. With Caddy in front, that is Caddy's address unless the server's config passes the client's IP on, and then chatty-core's per-IP limits (login, register, invites) count every user together.
 - **The MinIO setup is only in `setup.bat`.** The bucket, the two service users and the rule that deletes `uploads/` after a day are created by `setup.bat` and `reset-db.bat`. Any other environment has to create them the same way; without the rule, objects written to an upload URL after confirm stay forever ([upload a file](flows/upload-a-file.md)).

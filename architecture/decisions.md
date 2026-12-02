@@ -24,6 +24,7 @@ Why Chatty looks this way. The full list with status is in [chatty-infra/docs/de
 | D-16 | URLs are signed for the public MinIO address; attachments download as `attachment` | The host is part of the signature, and an uploaded HTML or SVG file must never open as a page |
 | D-17 | The hourly cleanup also deletes unsent attachments, unused avatars and icons, and files of deleted teams | Otherwise a confirmed file that is never used stays in MinIO forever |
 | D-18 | No programs or installers, by name and type at upload and by content at confirm | A chat is an easy way to spread malware renamed to `report.pdf` |
+| D-19 | Read receipts only in private channels and DMs, from the read positions chatty-chat already stores; a moved position goes live on `chat.reads:{channel_id}` | Everyone who can read those channels is a member with a read position, so "seen by everyone" is true; a public channel's readers can be the whole team |
+| D-20 | A forward is a new message by whoever forwards it, with a copy of the body and files, in the same team, marked only `forwarded` | The destination may hold people who weren't in the first conversation: the original author, channel and date stay hidden, and copied files keep "one file, one message" (D-03, D-17) |
 
-**Status:** all accepted. **Built today:** all of them. The web app doesn't upload files yet, so D-02, D-03,
-D-14 to D-18 are only reachable through the API so far.
+**Status:** all accepted. **Built today:** all of them, in the services and in the web app.

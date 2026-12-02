@@ -99,7 +99,8 @@ after 7 days.
 2. The channel comes from the same cache as the API, or chatty-core. An archived channel or a deleted
    team gets nothing.
 3. Who gets it: every member but the author who isn't muted, with `notify_level` `all`, or `mentions` and
-   mentioned.
+   addressed: mentioned, or the author of the message this one replies to. A forward has no mentions, so
+   it only reaches `all` members.
 4. Minus anyone deactivated: each recipient's memberships (from the cache, or chatty-core) must say
    `is_active`, in case `user.deactivated` was missed (CHAT-282).
 5. Minus anyone with a tab on screen in the last 45 s: the heartbeat's `visible` keeps
@@ -111,13 +112,14 @@ after 7 days.
    went out can't be taken back.
 7. `SET push:{message_id}:{user_id} NX` (1 day) makes sure a user gets each message once, even if Kafka
    delivers it again after a crash.
-8. Each browser of the user gets `{type, team_id, channel_id, message_id, seq, mentioned, preview}`,
+8. Each browser of the user gets `{type, team_id, channel_id, message_id, seq, mentioned, replied, preview}`,
    with the first 100 characters of the body, signed with the VAPID private key and encrypted for that
    browser. The sends run in parallel, at most 10 at once
    ([CHAT-287](https://assist-team-m66z4ph1.atlassian.net/browse/CHAT-287)). A push service that answers
    `404` or `410` means the browser unsubscribed: the row is deleted.
 
-**4. The browser.** `sw.js` shows "New message" or "You were mentioned" with the preview, mentions shown
+**4. The browser.** `sw.js` shows "New message", "New reply to your message" or "You were mentioned" (a
+mention wins over a reply) with the preview, mentions shown
 as `@you` or `@someone` and a GIF's link as "Sent a GIF", one notification per channel. A click opens the channel in a Chatty tab, or a
 new one.
 

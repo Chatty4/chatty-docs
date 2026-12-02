@@ -85,6 +85,9 @@ sequenceDiagram
 - **Deleting a team doesn't stop live events right away.** Only `team.deleted` is sent, with no
   `membership.changed removed` per channel, and the gateway does nothing for it. The team's channels are
   read-only, so no new events arrive there.
+- **A deactivation that fails half-way sends no `user.deactivated`,** and running it again doesn't either:
+  the user's open sockets stay open until their token expires. See
+  [known limitations](../known-limitations.md#auth).
 
 ## Key code
 

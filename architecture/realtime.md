@@ -19,7 +19,7 @@ cache without serving stale access.
 | Process | One running uvicorn with the FastAPI app. There can be several; each is a gateway for its own sockets | `app/main.py` |
 | Gateway | One per process. Owns one Redis pub/sub connection, receives events, sends them to local sockets | `app/services/gateway.py` |
 | ConnectionRegistry | In memory, per process: which sockets each user has, and which sockets are in each channel and team | `app/services/connection_registry.py` |
-| EventBus | The sending side: one `PUBLISH` on `chat.events:{channel_id}` per channel event, on `chat.users:{user_id}` for a live message to one user, and on `chat.typing:{channel_id}` when someone types | `app/services/event_bus.py` |
+| EventBus | The sending side: one `PUBLISH` on `chat.events:{channel_id}` per channel event, on `chat.users:{user_id}` for a live message to one user, on `chat.typing:{channel_id}` when someone types, and on `chat.reads:{channel_id}` when a read position moves in a private channel or DM | `app/services/event_bus.py` |
 | PresenceStore | Who is online, in Redis, shared by every process | `app/clients/presence.py` |
 | Redis cache | chatty-core's `/internal` answers, kept 5 minutes, with version counters | `app/clients/core.py` |
 | `core.events` listener | Deletes the cache keys a chatty-core event makes stale | `app/clients/core_events.py` |
@@ -60,7 +60,7 @@ Redis does three unrelated things for chatty-chat.
 | Job | How it works | Keys or channels |
 |---|---|---|
 | **Cache** | Plain keys with a TTL. A read that finds the key is a **hit**; a read that doesn't is a **miss**, and chatty-chat asks chatty-core and stores the answer | `members:{user_id}`, `channel:{channel_id}`, and the counters `version:members:{user_id}`, `version:channel:{channel_id}`, `version:all` |
-| **Pub/sub** | Named channels. A `PUBLISH` reaches every connection that is `SUBSCRIBE`d to that name **right now**. Nothing is stored: a subscriber that isn't listening misses the message | `chat.events:{channel_id}` and `chat.typing:{channel_id}` (one each per chat channel), `chat.presence:{team_id}` (one per team), `chat.users:{user_id}` (one per user with an open socket), `core.events` (chatty-core's) |
+| **Pub/sub** | Named channels. A `PUBLISH` reaches every connection that is `SUBSCRIBE`d to that name **right now**. Nothing is stored: a subscriber that isn't listening misses the message | `chat.events:{channel_id}`, `chat.typing:{channel_id}` and `chat.reads:{channel_id}` (one each per chat channel), `chat.presence:{team_id}` (one per team), `chat.users:{user_id}` (one per user with an open socket), `core.events` (chatty-core's) |
 | **Presence** | One line per open socket, and a set of online users per team. It isn't a copy of anything: this is the only record. See [see who is online](flows/see-who-is-online.md) | `presence:{user_id}`, `online:{team_id}` |
 
 chatty-chat uses two Redis clients (`app/main.py`):
@@ -77,7 +77,7 @@ The app's lifespan creates the registry and the gateway and starts two backgroun
 
 | Task | Subscribes to | Job |
 |---|---|---|
-| `gateway.run()` | `core.events`, `chat.events:{channel_id}` and `chat.typing:{channel_id}` for every channel a local socket is in, `chat.presence:{team_id}` for every team a local socket is in, and `chat.users:{user_id}` for every user with a local socket | Keep open sockets right |
+| `gateway.run()` | `core.events`, `chat.events:{channel_id}`, `chat.typing:{channel_id}` and `chat.reads:{channel_id}` for every channel a local socket is in, `chat.presence:{team_id}` for every team a local socket is in, and `chat.users:{user_id}` for every user with a local socket | Keep open sockets right |
 | `listen_core_events()` | `core.events` | Keep the cache right |
 
 Both tasks get every `core.events` message, because pub/sub gives each subscriber its own copy. A crash
@@ -108,7 +108,7 @@ sequenceDiagram
         CC->>R: cache it, only if no event came in meanwhile
     end
     WS->>GW: connect(user, socket, channel_ids, team_ids)
-    GW->>R: SUBSCRIBE chat.users:{user}, chat.events:{channel}, chat.typing:{channel} and chat.presence:{team} without a local socket yet
+    GW->>R: SUBSCRIBE chat.users:{user}, chat.events / chat.typing / chat.reads:{channel} and chat.presence:{team} without a local socket yet
     GW->>R: Add the socket's line to presence:{user_id}, the first one sends online
     loop until a close
         B->>WS: heartbeat / watch / unwatch
@@ -222,6 +222,26 @@ sequenceDiagram
 4. `unread` has no `seq` and isn't stored. If a socket misses it, the web app's `GET /unread` after the
    reconnect brings the badges back in line.
 
+## A read position reaches the channel (read receipts)
+
+In a private channel or DM, the same read also tells the other members how far this user has read, so their
+tabs can show ✓✓ on their own messages (D-19). Public channels have no read receipts: any team member can read
+them without joining, so "seen by everyone" couldn't be true.
+
+1. `POST /channels/{id}/read`, or sending a message (which moves the sender's position), moves `read_state`
+   forward in the transaction as usual. The repository says whether the position really moved.
+2. After the commit, only if it moved and the channel is private or a DM, `EventBus.send_read` publishes
+   `{"type": "read", "channel_id", "user_id", "last_read_seq"}` on `chat.reads:{channel_id}`.
+3. Every gateway with a socket in the channel listens to it together with `chat.events:{channel_id}` and
+   sends the frame to all of the channel's local sockets, the reader's own included, except stuck ones.
+4. `read` has no `seq` and isn't stored. The web app loads every member's position with
+   `GET /channels/{id}/reads` when a private channel or DM opens, after every reconnect and after its
+   members change, and then applies `read` frames, keeping only the highest position per member. So a lost
+   frame is fixed by the next load, and a late one can't undo a newer one.
+
+Who has seen a message: a member whose `last_read_seq` is at least the message's `seq`. "Everyone" is the
+channel's current members from chatty-core, without the author.
+
 ## Someone is typing
 
 While someone types, their tab sends a small `typing` message on the WebSocket, at most every 3 s. chatty-chat
@@ -309,7 +329,7 @@ The gateway's own `core.events` subscription keeps sockets that are already open
 | `team.member.changed` `left` or `removed` | Ends a watch on that team's channel, and the sockets leave the team (`UNSUBSCRIBE` if last), which gets `offline`. The channel memberships come as their own `membership.changed removed` |
 | `team.deleted` | Nothing: the team's channels reject writes, so no new events arrive |
 
-The gateway handles `core.events`, the `chat.events:*`, `chat.typing:*`, `chat.presence:*` and `chat.users:*` channels on **one** connection, one message at a
+The gateway handles `core.events`, the `chat.events:*`, `chat.typing:*`, `chat.reads:*`, `chat.presence:*` and `chat.users:*` channels on **one** connection, one message at a
 time, so a `membership.changed removed` that arrived first is applied before the next channel event is
 forwarded. Every process gets the same event and updates its own sockets.
 
@@ -416,6 +436,7 @@ refused. A script runs as one step in Redis, so nothing can come in between the 
 | Redis, while listening | The gateway retries (1 s, doubling up to 30 s). When it is back it closes every local socket with `1001 gateway_restart`, because pub/sub doesn't replay what was missed, and subscribes again |
 | Redis, for the cache | Every access check asks chatty-core; nothing is cached |
 | Redis, for typing | Logged; sockets stay open. Nobody sees typing, and messages aren't affected |
+| Redis, for read receipts | Logged; the read itself is saved. Ticks catch up on the next `GET /channels/{id}/reads` |
 | Redis, for presence | Logged; sockets stay open. Changes meanwhile aren't heard, and `GET /teams/{team_id}/presence` answers an empty list |
 | A socket stops reading | 5 s send limit, then it leaves its channels and is closed with `1001 too_slow` |
 | chatty-core, at connect | `1011 core_unavailable` |
@@ -442,10 +463,11 @@ Full list: [known limitations](known-limitations.md).
 |---|---|
 | `chatty-chat/app/main.py` | The lifespan: both Redis clients, the gateway and the `core.events` listener |
 | `chatty-chat/app/api/routers/ws.py` | Accept, token and memberships check, client messages, `handle_typing`, deadlines, close codes |
-| `chatty-chat/app/services/gateway.py` | `Gateway`: `connect`, `disconnect`, `heartbeat`, `can_type`, `can_watch`, `watch`, `run`, channel, typing, presence and core events, the 5 s send limit |
+| `chatty-chat/app/services/gateway.py` | `Gateway`: `connect`, `disconnect`, `heartbeat`, `can_type`, `can_watch`, `watch`, `run`, channel, typing, read, presence and core events, the 5 s send limit |
 | `chatty-chat/app/services/connection_registry.py` | `ConnectionRegistry` and `SocketGroups`: the sockets of each user, channel and team, first and last socket |
 | `chatty-chat/app/clients/presence.py` | `PresenceStore`: who is online |
-| `chatty-chat/app/services/event_bus.py` | `EventBus.publish`, `send_to_user`, `send_typing`, the Redis channel names |
+| `chatty-chat/app/services/event_bus.py` | `EventBus.publish`, `send_to_user`, `send_typing`, `send_read`, the Redis channel names |
+| `chatty-chat/app/services/read_state_service.py` | `mark_read`, `list_unread`, `list_reads`: the read position, `unread` and `read` after the commit |
 | `chatty-chat/app/clients/core.py` | `CoreClient`: the cache, `MGET` and the Lua write |
 | `chatty-chat/app/clients/core_events.py` | `mark_stale`, `mark_all_stale`, `clear_cache`, the listener loop |
 | `chatty-chat/app/core/logging.py` | `RedactTokens`: hides `token=…` in uvicorn's log lines |

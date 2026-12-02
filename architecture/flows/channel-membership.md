@@ -48,6 +48,8 @@ sequenceDiagram
 2. In one transaction it locks the channel row, reads the owners, and deletes my membership.
 3. If the channel is private and no active owner other than me is left, the active member who joined first (oldest `joined_at`) becomes the owner. Deactivated users don't count as owners and are never promoted. In a public channel nobody is promoted: team owners and admins can still manage it.
 4. Returns `204`.
+5. The web app doesn't offer Leave for the team's default channel or for a public channel I only view;
+   chatty-core itself only refuses DMs.
 
 **Remove someone** (`DELETE /channels/{channel_id}/members/{user_id}`)
 
@@ -83,6 +85,7 @@ removed user stops getting its events at once ([core events](core-events.md)).
 ## ⚠️ Known gaps
 
 - **The last person can leave a private channel.** It then has no members and no owner. Team owners and admins can still manage it.
+- **A remove and a leave at the same moment can send `removed` twice.** Remove checks that the person is in the channel before its transaction, so if they leave in between, a second `membership.changed removed` goes out for someone who is already gone. Nothing else changes.
 
 ## Key code
 

@@ -28,6 +28,12 @@ Plain meanings for the hard words.
 | `client_msg_id` | A UUID the web app makes for each message. Sending it again returns the first message instead of a second one |
 | Channel event | One change in a channel (`message.created`, `message.edited`, `message.deleted`, `reaction.added`, `reaction.removed`, `pin.added`, `pin.removed`) with its `seq`. Stored in `channel_events` and sent live |
 | Reaction | An emoji a user puts on a message. One user can add several emoji to a message, each once; the message shows a `count` per emoji and `me` when I am one of them |
+| Reply | A message that quotes an earlier message of the same channel (`reply_to`). A reply to my message counts like a mention for unread badges and push |
+| Forward | A copy of a message, with its files, sent to another channel or DM of the same team by whoever forwards it. It only says "Forwarded", never who wrote it, where or when (D-20) |
+| Read receipt | The ✓ / ✓✓ on my own messages in a private channel or DM: who has read up to that message, from the members' read positions (D-19) |
+| Read position | How far a user has read a channel (`last_read_seq`). It only moves forward, and drives unread badges and read receipts |
+| Labeler | A chatty-chat job that reads attachments from MinIO and stores their colors, objects and text, so file search can find them |
+| Voice message | A recording made in the composer with the browser's `MediaRecorder`, sent as an ordinary audio attachment |
 | Pin | A message marked so the channel can find it again. Any member who can write pins or unpins; max 100 per channel |
 | Pub/sub | Redis channels that pass a message to whoever listens at that moment. Nothing is stored |
 | Gateway | The part of each chatty-chat process that holds its WebSockets: one Redis subscription, forwarding events to the local sockets |

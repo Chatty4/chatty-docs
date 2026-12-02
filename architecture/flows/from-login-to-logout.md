@@ -132,8 +132,9 @@ sequenceDiagram
 
 23. A minute before the access token expires, the tab refreshes it inside a Web Lock, so only one tab rotates the
     refresh token. The others get the new token.
-24. At about the same moment `WsProvider` closes the socket and opens a new one, so the server never has to
-    close it with `4001`.
+24. At about the same moment `WsProvider` opens a second socket with the new token, and closes the old one
+    once the new one is open, so the server never has to close it with `4001` and the user never looks
+    offline to the others.
 25. After every open, the tab calls `POST /sync` with the last `seq` of each loaded channel. Live messages wait
     until it answers, so everything stays in order.
 26. If the socket drops, it reconnects with backoff, and sooner when the browser says it is online again.
@@ -175,8 +176,6 @@ sequenceDiagram
 ## ⚠️ Known gaps
 
 - **An access token still works after logout**, for up to 15 minutes (D-10).
-- **Each token renewal closes the socket first**, so a user with one tab has a moment with no socket about every
-  14 minutes. It can show as offline and online to the others.
 - **A channel I'm added to doesn't show in the sidebar** until a message arrives in it, the socket
   reconnects or the team changes.
 - **Channels that aren't open only update their badge.** Their messages load when the channel is opened.

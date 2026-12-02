@@ -87,6 +87,7 @@ service sees them.
 | Avatar | `PUT /me` with `avatar_file_id` | A `ready` avatar I uploaded, under the file's row lock |
 | Team icon | `PUT /teams/{team_id}` with `icon_file_id` (owners and admins) | A `ready` team icon of this team, under the file's row lock |
 | Attachment | chatty-chat calls `POST /internal/files/attach` before it saves the message (D-03) | Per file: exists, mine, an attachment, of the channel's team, `ready`, not attached yet. All or none |
+| Forward | chatty-chat calls `POST /internal/files/copy`: new files of the person forwarding, with their own objects, already attached (D-20) | Per source file: exists, an attachment of the destination's team, in a message; checked again under the lock before the copies are saved ([forward a message](forward-a-message.md)) |
 
 `GET /files/{file_id}` redirects (`302`) to a presigned `GET` URL for an avatar, or for a team icon of a
 team I'm in, valid 5 minutes. Attachments are downloaded through chatty-chat instead
@@ -120,13 +121,18 @@ hit an upload that is still needed, because confirm refuses anything after the U
 **Detach** (`POST /internal/files/detach`): when a message is deleted, or a send fails after attach,
 chatty-chat asks chatty-core to mark its files deleted; the cleanup removes them.
 
-**In the web app.** The composer (📎, Ctrl+V or drag and drop) checks the size and type first, then runs
-the three steps for each file at once. The `PUT` uses `XMLHttpRequest`, because `fetch` can't report upload
+**In the web app.** The composer (📎, Ctrl+V or drag and drop) first compresses JPEG, PNG and WebP photos
+of 300 KB or more in a Web Worker (long side at most 2560 px, 512 px for avatars and team icons, WebP at
+quality 0.82, metadata dropped; the original goes if that fails or isn't smaller), then checks the size and
+type, then runs the three steps for each file at once. A voice message from the 🎙 button is uploaded the
+same way, as an audio file. The `PUT` uses `XMLHttpRequest`, because `fetch` can't report upload
 progress. The browser sets `Content-Length` itself, so only `Content-Type` is copied from
 `upload_headers`. Send waits until every file is `ready`, then sends their `file_ids` with the message.
 Account settings and team settings use the same three steps for the avatar and the team icon, then save it
 with `PUT /me` or `PUT /teams/{team_id}`. Avatars and icons are shown from `GET /files/{file_id}`, which
 needs the token: the app follows the redirect with `fetch` and shows the image as a `blob:` URL.
+Attachments with a preview (PDF, Word, CSV, Markdown, text, SVG) are fetched with their download URL and
+drawn in the page; HTML shows as its source, never rendered.
 
 ## If a step fails
 
@@ -161,10 +167,10 @@ needs the token: the app follows the redirect with `fetch` and shows the image a
 |---|---|
 | `chatty-core/files/views.py` | `POST /files`, confirm, download, delete |
 | `chatty-core/files/serializers.py` | `CreateFileRequest`, the filename cleanup |
-| `chatty-core/files/services.py` | `FileService`: `create_upload`, `confirm`, `download_url`, `delete`, `attach`, `detach`, `clean_up` |
+| `chatty-core/files/services.py` | `FileService`: `create_upload`, `confirm`, `download_url`, `delete`, `attach`, `detach`, `copy`, `clean_up` |
 | `chatty-core/files/checks.py` | `detect_image_mime`, `is_program` |
 | `chatty-core/files/repositories.py` | The row locks and the one rule for unused files (`_unused_qs`) |
 | `chatty-core/shared/storage.py` | Presigned URLs, head, copy, read, delete |
 | `chatty-core/files/management/commands/clean_up_files.py` | The hourly job |
-| `chatty-web/src/features/files/` | The upload with progress, the checks before it, the composer's uploads, avatar and icon images |
+| `chatty-web/src/features/files/` | The upload with progress, compression and the checks before it, the composer's uploads, avatar and icon images, previews |
 | `chatty-chat/app/clients/core.py` | `CoreClient.attach`, `detach` |

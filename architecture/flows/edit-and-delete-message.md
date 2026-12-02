@@ -63,6 +63,8 @@ sequenceDiagram
    the rollback gives the `seq` back. Then the `message.edited` event row.
 7. After the commit `message.edited` is published, and the answer is `200` with the message object. The
    message keeps its own `seq`; the new `seq` belongs to the event.
+8. Replies quote a message as it is now, so their `reply_to` shows the new text from then on; the web app
+   updates the quotes it already shows when it applies `message.edited`.
 
 **Delete** (`DELETE /messages/{message_id}`)
 
@@ -80,6 +82,9 @@ sequenceDiagram
      web app to drop them (CHAT-203).
    - Its pin, if any, is deleted, without a `pin.removed` event: `message.deleted` tells the web app to
      drop it from the pin list (CHAT-204).
+   - If other messages reply to it, the quote in their stored `message.created` events loses its text and
+     gets `deleted: true`. Replies stay; their `reply_to` shows the deleted quote, and the web app updates
+     the quotes it shows when it applies `message.deleted`.
    - The `message.deleted` event row.
 5. After the commit `message.deleted` is published; `204`.
 6. If the message had files, chatty-chat then calls chatty-core's `POST /internal/files/detach` (D-03),
@@ -126,7 +131,7 @@ after it.
 | `chatty-chat/app/services/access_service.py` | `get_channel_for_delete`, `_can_delete_others` (D-05) |
 | `chatty-chat/app/clients/core.py` | `CoreClient.detach` |
 | `chatty-chat/app/repositories/messages.py` | `update_message_body`, `soft_delete_message`: the conditional updates |
-| `chatty-chat/app/repositories/channel_events.py` | `clear_message_text`: empties the deleted text in earlier events |
+| `chatty-chat/app/repositories/channel_events.py` | `clear_message_text`: empties the deleted text in earlier events; `clear_quotes`: the same in the replies' quotes |
 | `chatty-chat/app/repositories/reactions.py` | `delete_message_reactions` |
 | `chatty-chat/app/repositories/pins.py` | `delete_message_pin` |
 | `chatty-chat/tests/integration/test_delete_message_real.py` | Two deletes at once write one event; a delete clears the text in earlier events |
