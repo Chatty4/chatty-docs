@@ -20,7 +20,7 @@ Django: users, auth, teams, channels, files.
 |---|---|---|
 | chatty-web (the browser) | `/api/core/v1` | works |
 | Platform admins | `/admin/` (Django admin) | works |
-| chatty-chat | `/internal`: a user's memberships, one channel with its members, attach and detach a message's files | works |
+| chatty-chat | `/internal`: a user's memberships, one channel with its members, attach and detach a message's files, copy a forwarded message's files | works |
 | The browser, directly | MinIO, with the presigned URLs chatty-core signs: `PUT` an upload, `GET` an avatar or team icon | works |
 | chatty-chat | listens to `core.events` on Redis | works |
 
@@ -40,13 +40,13 @@ Details: [auth and security](../../architecture/auth-and-security.md).
 | Area | What it does | Contract |
 |---|---|---|
 | Auth and profile | Register, login, refresh, logout, change password; `GET` / `PUT /me` with my teams and my avatar | `api-core.md` |
-| Teams | Create (with a `general` channel), rename, set the icon, delete; directory and roles; remove members; leave (the last active owner can't) | `api-core.md` |
+| Teams | Create (with a `general` channel, at most 10 live teams per creator), rename, set the icon, delete (owners only); directory and roles; remove members (admins can't remove owners, owners can); leave (the last active owner can't) | `api-core.md` |
 | Invites | Create, list and revoke invite links; open one and join the team and its default channels | `api-core.md` |
 | Channels | Create, browse, rename, archive; join, leave, add and remove members | `api-core.md` |
 | DMs | Open a DM with 1 to 7 team members; the same group of people always gets the same DM. Checked and created under the team lock, like channel create, join and add members (CHAT-284) | `api-core.md` |
 | My channel settings | Notification level, muted, hidden (`PUT channels/{channel_id}/me`) | `api-core.md` |
 | Files | Upload in three steps (D-15): `POST /files` gives a presigned `PUT` URL for `uploads/{file_id}`, the browser uploads straight to MinIO, `POST /files/{file_id}/confirm` copies it to its final key and checks it. `GET /files/{file_id}` redirects to an avatar or team icon; `DELETE` deletes my own file that is in no message | `api-core.md`, [upload a file](../../architecture/flows/upload-a-file.md) |
-| Attach and detach (internal) | `POST /internal/files/attach` marks all the files of a message attached, or none (D-03); `POST /internal/files/detach` deletes the files of a message that was deleted or never saved | `api-internal.md` |
+| Attach, detach and copy (internal) | `POST /internal/files/attach` marks all the files of a message attached, or none (D-03); `POST /internal/files/detach` deletes the files of a message that was deleted or never saved. `POST /internal/files/copy` copies the files of a message that is being forwarded into new files of the person forwarding it, already attached, each with its own MinIO object (D-20): the sources are checked under their row lock, the objects are copied outside the transaction, and the sources are checked again before the new rows are saved. A source must be in a message and in the destination channel's team | `api-internal.md`, [forward a message](../../architecture/flows/forward-a-message.md) |
 | Users (admin) | Deactivate users from Django admin. Users are never deleted. The admin's CSS and icons are collected into the image (`collectstatic`) and served by WhiteNoise, since uvicorn serves no static files | `users/admin.py`, `config/settings.py` |
 | Cleanup | `python manage.py purge_refresh_tokens` deletes refresh tokens that expired more than 30 days ago (daily). `python manage.py clean_up_files` runs every hour from the `core` container (CHAT-168). It removes files nobody uses from MinIO and the database: uploads never confirmed, attachments not sent within 24 h, replaced avatars and team icons, and every file of a deleted team (D-17) | `authn/management/commands/`, `files/management/commands/` |
 
@@ -98,7 +98,7 @@ Full list: [known limitations](../../architecture/known-limitations.md#teams-and
 | `channels/services.py` | `ChannelService`: `require_access`, join, leave, members, rename, archive |
 | `channels/repositories/` | Channel and member queries, the channel-row lock for leave and remove |
 | `teams/services/` | `TeamService` (`teams.py`): teams, members, roles, owner hand-off. `InviteService` (`invites.py`): invites and join |
-| `files/services.py` | `FileService`: create an upload, confirm, download, delete, attach, detach, the hourly cleanup |
+| `files/services.py` | `FileService`: create an upload, confirm, download, delete, attach, detach, copy, the hourly cleanup |
 | `files/checks.py` | What confirm reads from the bytes: the real image type, and programs (D-18) |
 | `files/access.py` | Which file can be an avatar or a team icon |
 | `users/internal/`, `channels/internal/`, `files/internal/` | The `/internal` endpoints for chatty-chat |
