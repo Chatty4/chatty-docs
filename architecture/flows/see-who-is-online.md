@@ -118,8 +118,9 @@ otherwise each frame would wait 5 s on it.
 
 - **A crash sends no `offline`.** Tabs that are already open keep showing the user as online until they
   reload the list or the user's next change.
-- **A page refresh can flicker** offline and online, also on the early reconnect before a token expires. A
-  wait of about 5 s before `offline` would fix it, if it's annoying in practice.
+- **A page refresh can flicker** offline and online. A wait of about 5 s before `offline` would fix it, if
+  it's annoying in practice. The early reconnect before a token expires doesn't: the new socket opens before
+  the old one closes.
 - **A close and a new connect at the same moment can end in the wrong order.** If a last socket closes while
   a new one opens, `offline` can land after `online`, and the user looks offline until they reconnect.
 - **The web app shows dots on message avatars and DMs only.** There is no list of who is online.
