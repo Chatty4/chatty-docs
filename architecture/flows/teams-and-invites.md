@@ -89,10 +89,14 @@ sequenceDiagram
 
 **Leaving and removal** (`POST /teams/{team_id}/leave`, `DELETE /teams/{team_id}/members/{user_id}`)
 
-1. The last owner can't leave (`409 last_owner`). Admins can't remove owners.
+1. The last active owner can't leave (`409 last_owner`); an owner can leave while another active owner is
+   left. Admins can't remove owners; owners can remove other owners. Removing myself is `409 use_leave`.
+   Roles are read again under the team-row lock, so a change made a moment earlier counts.
 2. The person leaves the team and every channel in it. In a private channel where they were the only
    owner, the member who joined first becomes owner.
 3. Every invite they created is revoked, so their links stop letting people in.
+4. The web app follows the same rules: Leave is offered to owners too, and Remove on an owner's row only to
+   another owner (`src/features/teams/utils/permissions.ts`).
 
 **Deleting a team** (`DELETE /teams/{team_id}`, owner only) sets `deleted_at`. The team, its channels
 and its invites then return `404`. Within an hour, `clean_up_files` removes all its files from MinIO,
