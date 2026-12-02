@@ -30,8 +30,6 @@ What is not right yet, grouped by theme.
 - **A retried send answers before the access check.** Sending a `client_msg_id` that was already saved
   returns that message as it is now (reactions, pin, the current quote of the message it replies to), even
   if the sender has since lost access to the channel.
-- **A message can be only spaces.** Send and edit refuse an empty body without files, but not one that is
-  only whitespace; the web app trims what it sends.
 
 ## Messages and live events
 
